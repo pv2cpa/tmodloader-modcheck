@@ -31,7 +31,7 @@ The demo deliberately reports an old localization call, missing sprites and an i
 ## Use it with an AI coding assistant
 
 1. Run `modcheck context <mod-folder>` for a copyable task brief. Add `--tml-version 1.4.4.9` (replace with your installed version) and `--json` for structured output. The brief includes counts, version and side metadata, and guidance, not code, filenames, author fields, dependency names or log excerpts.
-2. Follow the [AI modding playbook](docs/ai-modding-playbook.md) from your first playable feature through a real build, load and multiplayer test.
+2. Use the [AI-assisted tModLoader handbook](docs/ai-modding-playbook.md) for versioned setup, API selection, assets, saves, multiplayer, debugging and release. Try the [Lantern Charm example](examples/LanternTrail/README.md) for one complete feature.
 
 Start with the [copyable agent instructions](examples/agent-instructions.md). After editing code, have the assistant run `scan --json` with the mod path. If a regular build fails, run `log --json` with the saved build output. Review the proposed patch, then run your real build and test in tModLoader.
 

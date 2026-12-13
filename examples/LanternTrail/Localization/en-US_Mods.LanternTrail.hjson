@@ -1,0 +1,6 @@
+Items: {
+  LanternCharm: {
+    DisplayName: Lantern Charm
+    Tooltip: Glows while equipped
+  }
+}

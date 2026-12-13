@@ -1,0 +1,3 @@
+displayName = Lantern Trail
+version = 0.1.0
+side = Both

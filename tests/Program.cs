@@ -94,7 +94,64 @@ try
         "raw log text and absolute paths not repeated");
     File.WriteAllText(log, "info: built successfully\nwarning CS0619: not an error\n");
     Check(Run("log", log).Exit == 0, "unmatched log does not imply a failure");
-    Check(Run("--help").Exit == 0 && Run("--version").Out.Trim() == "0.1.0", "help and version");
+    Check(Run("--help").Exit == 0 && Run("--version").Out.Trim() == "0.2.0", "help and version");
+    var metadata = Path.Combine(mod, "build.txt");
+    File.WriteAllLines(metadata, [
+        "version = v1.2-alpha", "side = Everyone",
+        "modReferences = Duplicate@1.2, WrongVersion@beta",
+        "weakReferences = Duplicate",
+        "buildIgnore = foo*", "author = DO_NOT_ECHO", "version = 2.4.0"
+    ]);
+    var defaultItem = Path.Combine(mod, "Content", "DefaultItem.cs");
+    const string direct = """
+        namespace DemoMod
+        {
+            namespace Content
+            {
+                public class DefaultItem : Terraria.ModLoader.ModItem { }
+                public class VanillaLook : Terraria.ModLoader.ModItem
+                {
+                    public override string Texture => "Terraria/Images/Item_1";
+                }
+                public abstract class BaseItem : Terraria.ModLoader.ModItem { }
+                public partial class IncompleteItem : Terraria.ModLoader.ModItem { }
+                public class DisabledItem : Terraria.ModLoader.ModItem
+                {
+                    public override bool IsLoadingEnabled(Terraria.ModLoader.Mod mod) => false;
+                }
+            }
+        }
+        """;
+    File.WriteAllText(defaultItem, direct);
+    var scan2 = Run("scan", mod, "--json");
+    using var projectDoc = JsonDocument.Parse(scan2.Out);
+    var newFindings = projectDoc.RootElement.GetProperty("findings").EnumerateArray().ToArray();
+    foreach (var expected in new[] { "TML005", "TML006", "TML007", "TML009" })
+        Check(newFindings.Any(x => x.GetProperty("code").GetString() == expected &&
+            x.GetProperty("file").GetString() == "build.txt"), expected + " shows config line");
+    Check(newFindings.Count(x => x.GetProperty("code").GetString() == "TML008") == 1 &&
+        scan2.Out.Contains("Content/DefaultItem"), "default-item check skips overrides, abstract, partial and disabled classes");
+    File.Copy(Path.Combine(mod, "Content", "Sprite.png"), Path.Combine(mod, "Content", "DefaultItem.png"));
+    Check(!Run("scan", mod, "--json").Out.Contains("TML008"), "matching namespace-based item sprite clears finding");
+
+    var brief = Run("context", mod, "--tml-version", "1.4.4.9", "--json");
+    Check(brief.Exit == 0, "context succeeds even with findings");
+    using var contextDoc = JsonDocument.Parse(brief.Out);
+    var context = contextDoc.RootElement;
+    Check(context.GetProperty("userSuppliedTmlVersion").GetString() == "1.4.4.9" &&
+        context.GetProperty("modVersion").GetString() == "2.4.0", "installed version kept separate from mod version");
+    Check(context.GetProperty("inventory").GetProperty("csharpFiles").GetInt32() == 2 &&
+        context.GetProperty("inventory").GetProperty("textureFiles").GetInt32() == 2,
+        "context inventory skips generated files");
+    Check(!brief.Out.Contains("DO_NOT_ECHO") && !brief.Out.Contains("Duplicate") &&
+        !brief.Out.Contains("Probe.cs") && !brief.Out.Contains(temp),
+        "context avoids source names, dependency names, author and private paths");
+    Check(Run("context", mod).Out.Contains("[copy the version from your game menu]") &&
+        Run("context", mod, "--tml-version", "preview custom text").Exit == 2,
+        "context leaves version unknown unless provided and validates version syntax");
+    File.AppendAllText(metadata, "noCompile = true\n");
+    Check(!Run("scan", mod, "--json").Out.Contains("TML002"), "noCompile skips source checks");
+
     Console.WriteLine($"Passed {checks} CLI checks.");
 }
 finally { Directory.Delete(temp, recursive: true); }

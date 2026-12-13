@@ -3,6 +3,10 @@
 Copy this into your own project's agent instructions, and replace the two paths:
 
 ~~~text
+When starting a task, generate a short brief with:
+  dotnet <path-to-modcheck.dll> context <mod-folder>
+Fill in the installed branch, one goal and an observable in-game result.
+
 After changing Terraria mod C# or assets, run the installed ModCheck CLI:
   dotnet <path-to-modcheck.dll> scan <mod-folder> --json
 

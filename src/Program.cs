@@ -12,10 +12,11 @@ static partial class Program
     const string StableSource = "https://github.com/tModLoader/tModLoader/tree/1.4.4/patches/tModLoader/Terraria/ModLoader";
     const string Assets = Wiki + "Assets#retrievingrequesting-assets";
     const string Help = """
-        ModCheck 0.1.0 — read-only preflight for tModLoader 1.4.4
+        ModCheck 0.2.0 — read-only preflight for tModLoader 1.4.4
           modcheck scan <mod-folder> [--mod-name <internal-name>] [--json]
           modcheck log <saved-log> [--json]
-        0: no findings in supported checks; 1: findings; 2: invalid input/read error.
+          modcheck context <mod-folder> [--tml-version <version>] [--json]
+        scan/log: 0 no supported findings, 1 findings. context: 0 on export. 2: invalid input/read error.
         """;
     static readonly HashSet<string> Skip = new(StringComparer.OrdinalIgnoreCase)
         { ".git", ".vs", "bin", "obj", ".idea", ".github", "node_modules" };
@@ -28,6 +29,9 @@ static partial class Program
             ["CS0115"] = ("No matching override in the target API.",
                 "Compare the override's name, return type and parameters to ExampleMod for your installed tModLoader branch. Do not delete override just to make it compile.",
                 "https://github.com/tModLoader/tModLoader/tree/1.4.4/ExampleMod"),
+            ["CS0234"] = ("The compiler could not find a member of this namespace.",
+                "Check the installed branch's namespace and assembly references. Confirm the actual version before changing imports.",
+                StableSource),
             ["CS0246"] = ("The compiler could not resolve a type or namespace.",
                 "Check the exact symbol in the versioned API. If it exists, check its using directive and whether the mod dependency is referenced.",
                 "https://docs.tmodloader.net/docs/1.4-stable/namespace_terraria_1_1_mod_loader.html"),
@@ -45,17 +49,20 @@ static partial class Program
     public static int Main(string[] args)
     {
         if (args.Length == 1 && args[0] is "-h" or "--help") { Console.WriteLine(Help); return 0; }
-        if (args.Length == 1 && args[0] == "--version") { Console.WriteLine("0.1.0"); return 0; }
-        if (args.Length < 2 || args[0] is not ("scan" or "log") || args[1].StartsWith("--", StringComparison.Ordinal))
+        if (args.Length == 1 && args[0] == "--version") { Console.WriteLine("0.2.0"); return 0; }
+        if (args.Length < 2 || args[0] is not ("scan" or "log" or "context") || args[1].StartsWith("--", StringComparison.Ordinal))
             return Usage("Specify a command and input path.");
 
         string? name = null;
+        Version? targetVersion = null;
         bool json = false;
         for (var i = 2; i < args.Length; i++)
         {
             if (args[i] == "--json" && !json) json = true;
-            else if (args[0] == "scan" && args[i] == "--mod-name" && name is null &&
+            else if (args[0] is ("scan" or "context") && args[i] == "--mod-name" && name is null &&
                      i + 1 < args.Length && NamePattern().IsMatch(args[i + 1])) name = args[++i];
+            else if (args[0] == "context" && args[i] == "--tml-version" && targetVersion is null &&
+                     i + 1 < args.Length && Version.TryParse(args[i + 1], out targetVersion)) i++;
             else return Usage("Invalid or repeated option.");
         }
 
@@ -63,14 +70,18 @@ static partial class Program
         {
             var path = Path.GetFullPath(args[1]);
             List<Finding> findings;
-            if (args[0] == "scan")
+            if (args[0] is "scan" or "context")
             {
-                if (!Directory.Exists(path) || IsLink(path) || !File.Exists(Path.Combine(path, "build.txt")))
-                    return Usage("Point scan at the mod source folder that contains build.txt.");
+                var buildFile = Path.Combine(path, "build.txt");
+                if (!Directory.Exists(path) || IsLink(path) || !File.Exists(buildFile) || IsLink(buildFile))
+                    return Usage("Point at the mod source folder containing a regular build.txt.");
                 var rootName = new DirectoryInfo(path).Name;
                 name ??= rootName;
                 if (!NamePattern().IsMatch(name)) return Usage("Pass the internal mod name via --mod-name.");
-                findings = Scan(path, name);
+                var inventory = Files(path).ToArray();
+                var metadata = ReadBuildFile(buildFile);
+                findings = Scan(path, name, inventory, metadata);
+                if (args[0] == "context") return WriteContext(inventory, metadata, findings, targetVersion, json);
             }
             else
             {
@@ -87,7 +98,7 @@ static partial class Program
             {
                 Console.WriteLine(JsonSerializer.Serialize(
                     new { schemaVersion = 1, mode = args[0], findings = output },
-                    new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
+                    JsonOptions));
             }
             else if (output.Length == 0)
             {
@@ -129,17 +140,19 @@ static partial class Program
         }
     }
 
-    static List<Finding> Scan(string root, string name)
+    static List<Finding> Scan(string root, string name, string[] files, BuildInfo metadata)
     {
-        var files = Files(root).ToArray();
         var assets = files.Where(p => TextureExtensions.Contains(Path.GetExtension(p), StringComparer.OrdinalIgnoreCase))
             .Select(p => Relative(root, p)).Order(StringComparer.Ordinal)
             .ToLookup(p => p[..p.LastIndexOf('.')], StringComparer.OrdinalIgnoreCase);
-        var findings = new List<Finding>();
+        var findings = new List<Finding>(metadata.Findings);
+        if (metadata.NoCompile) return findings;
         foreach (var file in files.Where(p => p.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)))
         {
             var path = SafeLabel(Relative(root, file));
             var syntax = CSharpSyntaxTree.ParseText(File.ReadAllText(file)).GetRoot();
+            foreach (var item in syntax.DescendantNodes().OfType<ClassDeclarationSyntax>())
+                CheckConventionalItemTexture(item, name, assets, findings, path);
             foreach (var property in syntax.DescendantNodes().OfType<PropertyDeclarationSyntax>())
             {
                 if (property.Identifier.ValueText != "Texture" || !property.Modifiers.Any(SyntaxKind.OverrideKeyword) ||

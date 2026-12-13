@@ -12,10 +12,11 @@ static partial class Program
     const string StableSource = "https://github.com/tModLoader/tModLoader/tree/1.4.4/patches/tModLoader/Terraria/ModLoader";
     const string Assets = Wiki + "Assets#retrievingrequesting-assets";
     const string Help = """
-        ModCheck 0.2.0 — read-only preflight for tModLoader 1.4.4
+        ModCheck 0.3.0 - read-only preflight for tModLoader 1.4.4
           modcheck scan <mod-folder> [--mod-name <internal-name>] [--json]
           modcheck log <saved-log> [--json]
           modcheck context <mod-folder> [--tml-version <version>] [--json]
+          modcheck mcp --root <mod-folder> [--mod-name <internal-name>]
         scan/log: 0 no supported findings, 1 findings. context: 0 on export. 2: invalid input/read error.
         """;
     static readonly HashSet<string> Skip = new(StringComparer.OrdinalIgnoreCase)
@@ -49,7 +50,8 @@ static partial class Program
     public static int Main(string[] args)
     {
         if (args.Length == 1 && args[0] is "-h" or "--help") { Console.WriteLine(Help); return 0; }
-        if (args.Length == 1 && args[0] == "--version") { Console.WriteLine("0.2.0"); return 0; }
+        if (args.Length == 1 && args[0] == "--version") { Console.WriteLine("0.3.0"); return 0; }
+        if (args.FirstOrDefault() == "mcp") return RunMcp(args[1..]);
         if (args.Length < 2 || args[0] is not ("scan" or "log" or "context") || args[1].StartsWith("--", StringComparison.Ordinal))
             return Usage("Specify a command and input path.");
 
@@ -90,10 +92,7 @@ static partial class Program
                 findings = ReadLog(path);
             }
 
-            var output = findings.Distinct()
-                .OrderBy(f => f.File, StringComparer.Ordinal).ThenBy(f => f.Line)
-                .ThenBy(f => f.Code, StringComparer.Ordinal).ThenBy(f => f.Message, StringComparer.Ordinal)
-                .ToArray();
+            var output = SortFindings(findings);
             if (json)
             {
                 Console.WriteLine(JsonSerializer.Serialize(
@@ -124,14 +123,16 @@ static partial class Program
     static string Relative(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
     static string SafeLabel(string value) => string.Concat(value.Select(c => char.IsControl(c) ? ' ' : c));
 
-    static IEnumerable<string> Files(string root)
+    static IEnumerable<string> Files(string root, int? entryLimit = null)
     {
         var directories = new Stack<string>();
         directories.Push(root);
+        int entries = 0;
         while (directories.TryPop(out var dir))
         {
             foreach (var entry in Directory.EnumerateFileSystemEntries(dir))
             {
+                if (entryLimit is { } max && ++entries > max) throw new IOException("Project entry limit exceeded.");
                 var attrs = File.GetAttributes(entry);
                 if ((attrs & FileAttributes.ReparsePoint) != 0) continue;
                 if ((attrs & FileAttributes.Directory) == 0) yield return entry;
@@ -140,17 +141,20 @@ static partial class Program
         }
     }
 
-    static List<Finding> Scan(string root, string name, string[] files, BuildInfo metadata)
+    static List<Finding> Scan(string root, string name, string[] files, BuildInfo metadata, bool bounded = false)
     {
         var assets = files.Where(p => TextureExtensions.Contains(Path.GetExtension(p), StringComparer.OrdinalIgnoreCase))
             .Select(p => Relative(root, p)).Order(StringComparer.Ordinal)
             .ToLookup(p => p[..p.LastIndexOf('.')], StringComparer.OrdinalIgnoreCase);
         var findings = new List<Finding>(metadata.Findings);
         if (metadata.NoCompile) return findings;
+        int remaining = 24 * 1024 * 1024;
         foreach (var file in files.Where(p => p.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)))
         {
             var path = SafeLabel(Relative(root, file));
-            var syntax = CSharpSyntaxTree.ParseText(File.ReadAllText(file)).GetRoot();
+            string code = bounded ? ReadProjectText(file, Math.Min(remaining, 1024 * 1024)) : File.ReadAllText(file);
+            remaining -= bounded ? code.Length : 0;
+            var syntax = CSharpSyntaxTree.ParseText(code).GetRoot();
             foreach (var item in syntax.DescendantNodes().OfType<ClassDeclarationSyntax>())
                 CheckConventionalItemTexture(item, name, assets, findings, path);
             foreach (var property in syntax.DescendantNodes().OfType<PropertyDeclarationSyntax>())
@@ -242,11 +246,13 @@ static partial class Program
                 "Check the sprite path, or add the missing texture. Generated or deliberately optional assets need a manual check.", Assets));
     }
 
-    static List<Finding> ReadLog(string path)
+    static List<Finding> ReadLog(string path) => ParseLog(File.ReadLines(path));
+
+    static List<Finding> ParseLog(IEnumerable<string> lines)
     {
         var findings = new List<Finding>();
         var count = 0;
-        foreach (var entry in File.ReadLines(path))
+        foreach (var entry in lines)
         {
             count++;
             if (entry.Length > 65536) continue;
@@ -257,7 +263,7 @@ static partial class Program
                 var file = location.Success
                     ? SafeLabel(location.Groups["file"].Value.Replace('\\', '/').Split('/')[^1])
                     : "build-log";
-                var line = location.Success && int.TryParse(location.Groups["line"].Value, out int n) ? n : count;
+                var line = location.Success && int.TryParse(location.Groups["line"].Value, out int n) && n > 0 ? n : count;
                 findings.Add(new(error.Groups["code"].Value, file, line, help.Message, help.Next, help.Source));
             }
             else if (entry.Contains("MissingResourceException:", StringComparison.OrdinalIgnoreCase))

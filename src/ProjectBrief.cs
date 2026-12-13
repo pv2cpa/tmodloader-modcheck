@@ -14,7 +14,9 @@ static partial class Program
     static readonly JsonSerializerOptions JsonOptions =
         new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
 
-    static BuildInfo ReadBuildFile(string path)
+    static BuildInfo ReadBuildFile(string path) => ParseBuildFile(File.ReadLines(path));
+
+    static BuildInfo ParseBuildFile(IEnumerable<string> lines)
     {
         Version version = new(1, 0);
         string? side = "Both";
@@ -23,7 +25,7 @@ static partial class Program
         var optional = new List<(string Name, int Line)>();
         var findings = new List<Finding>();
         int count = 0;
-        foreach (var line in File.ReadLines(path))
+        foreach (var line in lines)
         {
             count++;
             var equals = line.IndexOf('=');
@@ -121,30 +123,24 @@ static partial class Program
         }
     }
 
+    static Brief MakeBrief(string[] files, BuildInfo build, List<Finding> findings, Version? target) => new(
+        1, "context", "1.4.4", target?.ToString(), build.Version.ToString(), build.Side,
+        build.RequiredMods, build.OptionalMods, build.NoCompile, build.HasBuildIgnores,
+        new(files.Count(p => p.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)),
+            files.Count(p => TextureExtensions.Contains(Path.GetExtension(p), StringComparer.OrdinalIgnoreCase)),
+            files.Count(p => p.EndsWith(".hjson", StringComparison.OrdinalIgnoreCase))),
+        findings.Distinct().GroupBy(x => x.Code, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => new FindingCount(g.Key, g.Count())).ToArray(),
+        ["Use the installed branch's ExampleMod and API; never invent hook signatures.",
+         "Keep the patch small. Match sprite keys and generated HJSON localization.",
+         "Do not add dependencies or change saves without checking with me first.",
+         "Verify a real build; test the feature in a throwaway world, including multiplayer if relevant."]);
+
     static int WriteContext(string[] files, BuildInfo build, List<Finding> findings, Version? target, bool json)
     {
-        int source = files.Count(p => p.EndsWith(".cs", StringComparison.OrdinalIgnoreCase));
-        int textures = files.Count(p => TextureExtensions.Contains(Path.GetExtension(p), StringComparer.OrdinalIgnoreCase));
-        int localization = files.Count(p => p.EndsWith(".hjson", StringComparison.OrdinalIgnoreCase));
-        var codes = findings.Distinct().GroupBy(x => x.Code, StringComparer.Ordinal)
-            .OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => new { code = g.Key, count = g.Count() }).ToArray();
-        string[] guardrails = [
-            "Use the installed branch's ExampleMod and API; never invent hook signatures.",
-            "Keep the patch small. Match sprite keys and generated HJSON localization.",
-            "Do not add dependencies or change saves without checking with me first.",
-            "Verify a real build; test the feature in a throwaway world, including multiplayer if relevant."
-        ];
+        var brief = MakeBrief(files, build, findings, target);
         if (json)
-        {
-            Console.WriteLine(JsonSerializer.Serialize(new {
-                schemaVersion = 1, mode = "context", scanRules = "1.4.4",
-                userSuppliedTmlVersion = target?.ToString(), modVersion = build.Version.ToString(),
-                side = build.Side, requiredDependencies = build.RequiredMods, optionalDependencies = build.OptionalMods,
-                build.NoCompile, build.HasBuildIgnores,
-                inventory = new { csharpFiles = source, textureFiles = textures, hjsonFiles = localization },
-                findingCounts = codes, guardrails
-            }, JsonOptions));
-        }
+            Console.WriteLine(JsonSerializer.Serialize(brief, JsonOptions));
         else
         {
             Console.WriteLine("# Terraria mod task brief\n");
@@ -152,13 +148,13 @@ static partial class Program
             Console.WriteLine("- Done when: [observable in-game result]");
             Console.WriteLine($"- Installed tModLoader version: {target?.ToString() ?? "[copy the version from your game menu]"}; ModCheck scan rules target 1.4.4.");
             Console.WriteLine($"- Mod version: {build.Version}; side: {build.Side ?? "invalid; check build.txt"}; required/optional references: {build.RequiredMods}/{build.OptionalMods}.");
-            Console.WriteLine($"- Inventory: {source} C# files, {textures} textures, {localization} HJSON files.");
-            Console.WriteLine("- Findings: " + (codes.Length == 0 ? "no supported findings" :
-                string.Join(", ", codes.Select(x => $"{x.code} ({x.count})"))));
+            Console.WriteLine($"- Inventory: {brief.Inventory.CsharpFiles} C# files, {brief.Inventory.TextureFiles} textures, {brief.Inventory.HjsonFiles} HJSON files.");
+            Console.WriteLine("- Findings: " + (brief.FindingCounts.Length == 0 ? "no supported findings" :
+                string.Join(", ", brief.FindingCounts.Select(x => $"{x.Code} ({x.Count})"))));
             if (build.HasBuildIgnores) Console.WriteLine("- buildIgnore is set; inventory is on disk, not a package manifest.");
             if (build.NoCompile) Console.WriteLine("- noCompile is set; the preflight skipped source checks.");
             Console.WriteLine("\n## Guardrails");
-            foreach (var line in guardrails) Console.WriteLine("- " + line);
+            foreach (var line in brief.Guardrails) Console.WriteLine("- " + line);
             Console.WriteLine("- Say what still needs an in-game test. Do not upload source or logs.");
         }
         return 0; // A successful handoff is useful even when it reports findings.

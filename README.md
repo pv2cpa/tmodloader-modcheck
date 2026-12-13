@@ -6,7 +6,7 @@
 
 ## Quick start
 
-Download `ModCheck-v0.2.0.zip` from [Releases](https://github.com/pv2cpa/tmodloader-modcheck/releases), extract it, and run this in the extracted directory with the [.NET 8 runtime](https://dotnet.microsoft.com/download/dotnet/8.0) installed. No SDK or administrator access is needed for the release ZIP.
+Download `ModCheck-v0.3.0.zip` from [Releases](https://github.com/pv2cpa/tmodloader-modcheck/releases), extract it, and run this in the extracted directory with the [.NET 8 runtime](https://dotnet.microsoft.com/download/dotnet/8.0) installed. No SDK or administrator access is needed for the release ZIP.
 
 ~~~sh
 dotnet modcheck.dll context "/path/to/YourMod"
@@ -27,6 +27,13 @@ dotnet src/bin/Release/net8.0/modcheck.dll log examples/build.log.txt
 ~~~
 
 The demo deliberately reports an old localization call, missing sprites and an imaginary override. For your own mod, replace `examples/DemoMod` with the directory containing `build.txt`. If the checkout folder differs from the mod's internal name, add `--mod-name MyMod`.
+
+## Coding assistant and editor integrations
+
+- **MCP:** give a stdio-capable assistant three read-only tools for a single mod folder.
+- **HTTP API:** connect custom local editors or scripts to the same engine with a bearer token.
+
+[Setup instructions, MCP tools, and HTTP endpoints](docs/integrations.md)
 
 ## Use it with an AI coding assistant
 

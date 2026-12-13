@@ -15,6 +15,8 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: 8.0.x
-      - run: dotnet restore src/ModCheck.csproj --locked-mode
-      - run: dotnet build src/ModCheck.csproj -c Release --no-restore
+      - run: dotnet restore api/ModCheck.Api.csproj --locked-mode
+      - run: dotnet build api/ModCheck.Api.csproj -c Release --no-restore
       - run: dotnet run --project tests/Smoke.csproj -c Release -- src/bin/Release/net8.0/modcheck.dll
+      - run: dotnet run --project integration/TransportSmoke.csproj -c Release -- src/bin/Release/net8.0/modcheck.dll api/bin/Release/net8.0/modcheck-api.dll examples/DemoMod
+      - run: dotnet run --project integration/TransportSmoke.csproj -c Release -- src/bin/Release/net8.0/modcheck.dll api/bin/Release/net8.0/modcheck-api.dll examples/DemoMod

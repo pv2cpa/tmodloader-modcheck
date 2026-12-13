@@ -94,7 +94,7 @@ try
         "raw log text and absolute paths not repeated");
     File.WriteAllText(log, "info: built successfully\nwarning CS0619: not an error\n");
     Check(Run("log", log).Exit == 0, "unmatched log does not imply a failure");
-    Check(Run("--help").Exit == 0 && Run("--version").Out.Trim() == "0.2.0", "help and version");
+    Check(Run("--help").Exit == 0 && Run("--version").Out.Trim() == "0.3.0", "help and version");
     var metadata = Path.Combine(mod, "build.txt");
     File.WriteAllLines(metadata, [
         "version = v1.2-alpha", "side = Everyone",

@@ -1,0 +1,2 @@
+/example/DemoMod/ExampleCharm.cs(14,26): error CS0115: 'ExampleCharm.ImaginaryHook()': no suitable method found to override
+[INFO] Build stopped.

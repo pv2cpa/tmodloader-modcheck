@@ -1,0 +1,2 @@
+displayName = ModCheck Demo
+version = 0.1
